@@ -12,8 +12,9 @@ const {
 router.post("/", validateCreateTicket, ticketController.createTicket);
 router.get("/:id", validateTicketIdParam, ticketController.getTicketById);
 
-// Note: Public ticket cancellation is a temporary limitation because tickets
-// are not yet associated with authenticated customer accounts. Customer ownership will be addressed later.
+// Public Customer Ticket Cancellation:
+// Secured via cryptographically random cancellation token issued at creation.
+// Requires valid token matching stored SHA-256 hash.
 router.patch("/:id/cancel", validateTicketIdParam, ticketController.cancelTicket);
 
 // Protected Staff & Admin Queue Operator Routes

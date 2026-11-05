@@ -1,4 +1,4 @@
--- Q-flow Database Schema (Milestone 1)
+-- Q-flow Database Schema (Milestone 1 + Security Hardening)
 
 -- 1. Queues Table
 CREATE TABLE IF NOT EXISTS queues (
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     ticket_number VARCHAR(30) NOT NULL,
     sequence_number INTEGER NOT NULL,
     status VARCHAR(20) DEFAULT 'WAITING', -- 'WAITING', 'CALLED', 'SERVING', 'COMPLETED', 'CANCELLED', 'NO_SHOW'
+    cancellation_token_hash VARCHAR(64),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     -- Integrity safeguard: the application uses SELECT ... FOR UPDATE to prevent
@@ -42,4 +43,3 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
-

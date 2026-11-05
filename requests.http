@@ -147,10 +147,13 @@ Content-Type: application/json
 ### 16. Customer Checks Ticket Details & People Ahead
 GET {{baseUrl}}/tickets/1
 
-### 17. Customer Cancels Ticket 3 while Waiting
-# NOTE: Public ticket cancellation is a temporary limitation because tickets
-# are not yet associated with authenticated customer accounts.
+### 17. Customer Cancels Ticket 3 while Waiting (Requires cancellation_token)
 PATCH {{baseUrl}}/tickets/3/cancel
+Content-Type: application/json
+
+{
+    "cancellation_token": "replace_with_cancellation_token_from_step_15"
+}
 
 ### ====================================================
 ### 4. PROTECTED QUEUE OPERATOR WORKFLOW (Staff / Admin)

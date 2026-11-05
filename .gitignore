@@ -1,5 +1,19 @@
 node_modules/
-.env
 .DS_Store
 *.log
 npm-debug.log*
+
+# Environment and secret files (ignore all .env variants everywhere)
+.env
+.env.*
+.env*.local
+*.env
+*.env.*
+
+# Explicitly allow committed example/template files
+!.env.example
+!client/.env.example
+
+# Frontend (client/)
+client/node_modules/
+client/dist/

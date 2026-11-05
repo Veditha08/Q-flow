@@ -15,11 +15,13 @@ async function runConcurrencyAndWorkflowTests() {
             const health = await fetch('http://localhost:3004/health').then(r => r.json());
             console.log('✓ Health Check:', health.status);
 
-            // 2. Login as Admin & Staff
+            // 2. Login as Admin & Staff using environment-configured credentials
+            const adminEmail = process.env.DEFAULT_ADMIN_EMAIL || 'admin@qflow.com';
+            const adminPassword = process.env.DEFAULT_ADMIN_PASSWORD || 'admin123';
             const adminLogin = await fetch(`${baseUrl}/auth/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: 'admin@qflow.com', password: 'admin123' })
+                body: JSON.stringify({ email: adminEmail, password: adminPassword })
             }).then(r => r.json());
             const adminToken = adminLogin.token;
 

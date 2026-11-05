@@ -63,18 +63,20 @@ async function runValidationAndErrorTestSuite() {
             const loginData = await loginRes.json();
             assert(loginRes.status === 200 && loginData.token, "Valid login returns 200 with JWT token");
 
-            // Login as Admin
+            // Login as Admin using environment credentials
+            const adminEmail = process.env.DEFAULT_ADMIN_EMAIL || "admin@qflow.com";
+            const adminPassword = process.env.DEFAULT_ADMIN_PASSWORD || "admin123";
             const adminLoginRes = await fetch(`${baseUrl}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    email: "admin@qflow.com",
-                    password: "admin123",
+                    email: adminEmail,
+                    password: adminPassword,
                 }),
             });
             const adminLoginData = await adminLoginRes.json();
             const adminToken = adminLoginData.token;
-            assert(adminLoginRes.status === 200 && adminToken, "Default Admin login successful");
+            assert(adminLoginRes.status === 200 && adminToken, "Admin login successful with environment credentials");
 
             // ---------------------------------------------------------
             // Test 3: Invalid Registration & Login Inputs (HTTP 400)

@@ -1,7 +1,7 @@
 {
   "name": "q-flow",
   "version": "1.0.0",
-  "description": "",
+  "description": "Production-style queue and ticket management engine with secure JWT auth and concurrency controls",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
@@ -9,12 +9,15 @@
     "db:init": "node database/init-db.js",
     "test:concurrency": "node test-concurrency.js",
     "test:validation": "node test-validation.js",
-    "test": "node test-validation.js && node test-concurrency.js"
+    "test:security": "node test-security.js",
+    "test": "node test-validation.js && node test-concurrency.js && node test-security.js"
   },
   "keywords": [
     "queue",
     "express",
-    "postgresql"
+    "postgresql",
+    "jwt",
+    "concurrency"
   ],
   "author": "",
   "license": "ISC",

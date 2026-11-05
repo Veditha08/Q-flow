@@ -1,4 +1,25 @@
+const crypto = require("crypto");
 const db = require("../../database/db");
+
+let tokenHashColumnSupported = null;
+
+/**
+ * Checks whether the tickets table has the cancellation_token_hash column.
+ * Caches the result to avoid repeated catalog queries.
+ * Ensures graceful operation both before and after database migration.
+ */
+async function isTokenHashColumnSupported(clientOrPool) {
+    if (tokenHashColumnSupported !== null) return tokenHashColumnSupported;
+    try {
+        const check = await clientOrPool.query(
+            "SELECT 1 FROM information_schema.columns WHERE table_name = 'tickets' AND column_name = 'cancellation_token_hash' LIMIT 1"
+        );
+        tokenHashColumnSupported = check.rows.length > 0;
+    } catch (_) {
+        tokenHashColumnSupported = false;
+    }
+    return tokenHashColumnSupported;
+}
 
 // POST /api/v1/tickets - Join a queue and get a ticket (Public Customer)
 // Concurrency-safe: uses SELECT ... FOR UPDATE on the queue row so that two simultaneous
@@ -9,8 +30,6 @@ async function createTicket(req, res, next) {
     const cleanCustomerName = customer_name.trim();
 
     // Acquire a dedicated client from the pool so we can run a full transaction.
-    // Using the pool's shared `db.query()` helper would run each statement on a
-    // different connection, which would break the lock.
     let client;
     try {
         client = await db.pool.connect();
@@ -22,9 +41,6 @@ async function createTicket(req, res, next) {
         await client.query("BEGIN");
 
         // 1. Lock the queue row for the duration of this transaction.
-        //    Any other concurrent createTicket request for the same queue_id will
-        //    block here until this transaction commits or rolls back.
-        //    This prevents two requests from reading the same MAX(sequence_number).
         const queueResult = await client.query(
             "SELECT id, name, prefix, is_active FROM queues WHERE id = $1 FOR UPDATE",
             [queueId]
@@ -48,8 +64,6 @@ async function createTicket(req, res, next) {
         }
 
         // 2. Calculate the next sequence number while holding the lock.
-        //    Because we own the lock on the queue row, no other transaction for
-        //    the same queue can reach this point concurrently.
         const seqResult = await client.query(
             "SELECT COALESCE(MAX(sequence_number), 0) + 1 AS next_seq FROM tickets WHERE queue_id = $1",
             [queueId]
@@ -57,24 +71,40 @@ async function createTicket(req, res, next) {
         const sequenceNumber = parseInt(seqResult.rows[0].next_seq, 10);
         const ticketNumber = `${queue.prefix}-${sequenceNumber}`;
 
-        // 3. Insert the ticket on the same connection (still inside the transaction).
-        const insertQuery = `
-            INSERT INTO tickets (queue_id, customer_name, ticket_number, sequence_number, status)
-            VALUES ($1, $2, $3, $4, 'WAITING')
-            RETURNING *;
-        `;
-        const ticketResult = await client.query(insertQuery, [
-            queueId,
-            cleanCustomerName,
-            ticketNumber,
-            sequenceNumber,
-        ]);
+        // 3. Generate cryptographically random cancellation token and its SHA-256 hash.
+        // The raw token is returned only in this creation response to the customer.
+        // The database stores ONLY the SHA-256 hash.
+        const rawCancellationToken = crypto.randomBytes(32).toString("hex");
+        const tokenHash = crypto.createHash("sha256").update(rawCancellationToken).digest("hex");
+
+        const hasTokenCol = await isTokenHashColumnSupported(client);
+
+        let insertQuery;
+        let insertParams;
+
+        if (hasTokenCol) {
+            insertQuery = `
+                INSERT INTO tickets (queue_id, customer_name, ticket_number, sequence_number, status, cancellation_token_hash)
+                VALUES ($1, $2, $3, $4, 'WAITING', $5)
+                RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;
+            `;
+            insertParams = [queueId, cleanCustomerName, ticketNumber, sequenceNumber, tokenHash];
+        } else {
+            insertQuery = `
+                INSERT INTO tickets (queue_id, customer_name, ticket_number, sequence_number, status)
+                VALUES ($1, $2, $3, $4, 'WAITING')
+                RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;
+            `;
+            insertParams = [queueId, cleanCustomerName, ticketNumber, sequenceNumber];
+        }
+
+        const ticketResult = await client.query(insertQuery, insertParams);
         const createdTicket = ticketResult.rows[0];
 
         // 4. Commit — releases the queue lock.
         await client.query("COMMIT");
 
-        // 5. Calculate position (read-only, can use the shared pool helper).
+        // 5. Calculate position (read-only, can use shared pool helper).
         const posResult = await db.query(
             "SELECT COUNT(*)::int AS position FROM tickets WHERE queue_id = $1 AND status = 'WAITING' AND id <= $2",
             [queueId, createdTicket.id]
@@ -88,10 +118,10 @@ async function createTicket(req, res, next) {
                 ...createdTicket,
                 queue_name: queue.name,
                 position_in_queue: positionInQueue,
+                cancellation_token: rawCancellationToken,
             },
         });
     } catch (error) {
-        // Roll back on any failure so the queue lock is released immediately.
         try {
             await client.query("ROLLBACK");
         } catch (rollbackErr) {
@@ -99,19 +129,26 @@ async function createTicket(req, res, next) {
         }
         next(error);
     } finally {
-        // Always release the client back to the pool, even on error.
         client.release();
     }
 }
 
 // GET /api/v1/tickets/:id - Get ticket details and people ahead (Public Customer)
+// Explicitly excludes cancellation_token_hash to protect sensitive secrets.
 async function getTicketById(req, res, next) {
     try {
         const ticketId = parseInt(req.params.id, 10);
 
         const queryText = `
             SELECT 
-                t.*,
+                t.id,
+                t.queue_id,
+                t.customer_name,
+                t.ticket_number,
+                t.sequence_number,
+                t.status,
+                t.created_at,
+                t.updated_at,
                 q.name AS queue_name,
                 q.prefix AS queue_prefix
             FROM tickets t
@@ -188,7 +225,7 @@ async function callNextTicket(req, res, next) {
             });
         }
 
-        // 2. Concurrency-safe: Lock and select the earliest WAITING ticket for this queue
+        // 2. Concurrency-safe: Lock and select earliest WAITING ticket for this queue
         const selectQuery = `
             SELECT * FROM tickets 
             WHERE queue_id = $1 AND status = 'WAITING' 
@@ -213,7 +250,7 @@ async function callNextTicket(req, res, next) {
             UPDATE tickets 
             SET status = 'CALLED', updated_at = CURRENT_TIMESTAMP 
             WHERE id = $1 
-            RETURNING *;
+            RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;
         `;
         const updateResult = await client.query(updateQuery, [nextTicket.id]);
 
@@ -280,7 +317,7 @@ async function startServingTicket(req, res, next) {
             `UPDATE tickets 
              SET status = 'SERVING', updated_at = CURRENT_TIMESTAMP 
              WHERE id = $1 
-             RETURNING *;`,
+             RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;`,
             [ticketId]
         );
 
@@ -333,7 +370,7 @@ async function completeTicket(req, res, next) {
             `UPDATE tickets 
              SET status = 'COMPLETED', updated_at = CURRENT_TIMESTAMP 
              WHERE id = $1 
-             RETURNING *;`,
+             RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;`,
             [ticketId]
         );
 
@@ -386,7 +423,7 @@ async function markNoShowTicket(req, res, next) {
             `UPDATE tickets 
              SET status = 'NO_SHOW', updated_at = CURRENT_TIMESTAMP 
              WHERE id = $1 
-             RETURNING *;`,
+             RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;`,
             [ticketId]
         );
 
@@ -403,23 +440,36 @@ async function markNoShowTicket(req, res, next) {
     }
 }
 
-// PATCH /api/v1/tickets/:id/cancel - Cancel a waiting ticket (WAITING -> CANCELLED)
-// Note: Public ticket cancellation is a temporary limitation because tickets
-// are not yet associated with authenticated customer accounts. Customer ownership will be addressed later.
+// PATCH /api/v1/tickets/:id/cancel - Secure customer ticket cancellation (WAITING -> CANCELLED)
+// Concurrency-safe: uses SELECT ... FOR UPDATE OF t inside a transaction.
+// Requires cryptographic cancellation_token matching the stored SHA-256 hash.
 async function cancelTicket(req, res, next) {
-    try {
-        const ticketId = parseInt(req.params.id, 10);
+    const ticketId = parseInt(req.params.id, 10);
+    const cancellationToken = req.body?.cancellation_token || req.headers["x-cancellation-token"];
 
-        // 1. Check existing ticket status
-        const checkResult = await db.query(
-            `SELECT t.*, q.name AS queue_name 
-             FROM tickets t 
-             JOIN queues q ON t.queue_id = q.id 
-             WHERE t.id = $1`,
-            [ticketId]
-        );
+    let client;
+    try {
+        client = await db.pool.connect();
+    } catch (poolErr) {
+        return next(poolErr);
+    }
+
+    try {
+        await client.query("BEGIN");
+
+        // 1. Concurrency-safe row lock on the ticket
+        // Prevents race conditions with staff calling or serving this ticket simultaneously
+        const selectQuery = `
+            SELECT t.*, q.name AS queue_name
+            FROM tickets t
+            JOIN queues q ON t.queue_id = q.id
+            WHERE t.id = $1
+            FOR UPDATE OF t;
+        `;
+        const checkResult = await client.query(selectQuery, [ticketId]);
 
         if (checkResult.rows.length === 0) {
+            await client.query("ROLLBACK");
             return res.status(404).json({
                 success: false,
                 error: `Ticket with ID ${ticketId} not found.`,
@@ -428,22 +478,50 @@ async function cancelTicket(req, res, next) {
 
         const currentTicket = checkResult.rows[0];
 
-        // 2. Enforce transition from WAITING -> CANCELLED
+        // 2. Validate cancellation token
+        // Return 403 authorization error for missing or invalid token without leaking whether token was close/correct
+        if (!cancellationToken || typeof cancellationToken !== "string" || !currentTicket.cancellation_token_hash) {
+            await client.query("ROLLBACK");
+            return res.status(403).json({
+                success: false,
+                error: "Invalid or missing cancellation token.",
+            });
+        }
+
+        const incomingHash = crypto.createHash("sha256").update(cancellationToken.trim()).digest("hex");
+        const storedHash = currentTicket.cancellation_token_hash;
+
+        const incomingBuf = Buffer.from(incomingHash, "utf8");
+        const storedBuf = Buffer.from(storedHash, "utf8");
+
+        const isValid = incomingBuf.length === storedBuf.length && crypto.timingSafeEqual(incomingBuf, storedBuf);
+
+        if (!isValid) {
+            await client.query("ROLLBACK");
+            return res.status(403).json({
+                success: false,
+                error: "Invalid or missing cancellation token.",
+            });
+        }
+
+        // 3. Enforce WAITING-only status transition
         if (currentTicket.status !== "WAITING") {
+            await client.query("ROLLBACK");
             return res.status(400).json({
                 success: false,
                 error: `Cannot cancel ticket. Ticket must be in 'WAITING' status, but current status is '${currentTicket.status}'.`,
             });
         }
 
-        // 3. Update status to CANCELLED
+        // 4. Update status to CANCELLED within the transaction
         const updateQuery = `
             UPDATE tickets 
             SET status = 'CANCELLED', updated_at = CURRENT_TIMESTAMP
             WHERE id = $1
-            RETURNING *;
+            RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;
         `;
-        const updatedResult = await db.query(updateQuery, [ticketId]);
+        const updatedResult = await client.query(updateQuery, [ticketId]);
+        await client.query("COMMIT");
 
         return res.status(200).json({
             success: true,
@@ -454,7 +532,14 @@ async function cancelTicket(req, res, next) {
             },
         });
     } catch (error) {
+        try {
+            await client.query("ROLLBACK");
+        } catch (rollbackErr) {
+            console.error("Error during cancelTicket transaction rollback:", rollbackErr);
+        }
         next(error);
+    } finally {
+        client.release();
     }
 }
 
@@ -466,4 +551,5 @@ module.exports = {
     completeTicket,
     markNoShowTicket,
     cancelTicket,
+    isTokenHashColumnSupported,
 };
