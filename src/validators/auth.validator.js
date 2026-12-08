@@ -10,13 +10,17 @@ const validateRegister = validate([
         .withMessage("'name' must be a string.")
         .trim()
         .notEmpty()
-        .withMessage("'name' cannot be empty."),
+        .withMessage("'name' cannot be empty.")
+        .isLength({ max: 100 })
+        .withMessage("name must not exceed 100 characters."),
     body("email")
         .exists({ checkFalsy: true })
         .withMessage("A valid 'email' address is required.")
         .isEmail()
         .withMessage("A valid 'email' address is required.")
-        .normalizeEmail(),
+        .normalizeEmail()
+        .isLength({ max: 150 })
+        .withMessage("Email must not exceed 150 characters."),
     body("password")
         .exists({ checkFalsy: true })
         .withMessage("'password' is required and must be at least 6 characters long.")
@@ -33,7 +37,9 @@ const validateLogin = validate([
         .withMessage("A valid 'email' address is required.")
         .isEmail()
         .withMessage("A valid 'email' address is required.")
-        .normalizeEmail(),
+        .normalizeEmail()
+        .isLength({ max: 150 })
+        .withMessage("Email must not exceed 150 characters."),
     body("password")
         .exists({ checkFalsy: true })
         .withMessage("'password' is required.")
@@ -52,13 +58,17 @@ const validateCreateUser = validate([
         .withMessage("'name' must be a string.")
         .trim()
         .notEmpty()
-        .withMessage("'name' cannot be empty."),
+        .withMessage("'name' cannot be empty.")
+        .isLength({ max: 100 })
+        .withMessage("name must not exceed 100 characters."),
     body("email")
         .exists({ checkFalsy: true })
         .withMessage("A valid 'email' address is required.")
         .isEmail()
         .withMessage("A valid 'email' address is required.")
-        .normalizeEmail(),
+        .normalizeEmail()
+        .isLength({ max: 150 })
+        .withMessage("Email must not exceed 150 characters."),
     body("password")
         .exists({ checkFalsy: true })
         .withMessage("'password' is required and must be at least 6 characters long.")

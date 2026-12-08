@@ -10,7 +10,9 @@ const validateCreateQueue = validate([
         .withMessage("Queue 'name' must be a string.")
         .trim()
         .notEmpty()
-        .withMessage("Queue 'name' cannot be empty."),
+        .withMessage("Queue 'name' cannot be empty.")
+        .isLength({ max: 100 })
+        .withMessage("name must not exceed 100 characters."),
     body("prefix")
         .exists({ checkFalsy: true })
         .withMessage("Queue 'prefix' is required (e.g. 'BILL', 'REG', 'DOC').")

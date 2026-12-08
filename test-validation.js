@@ -269,6 +269,21 @@ async function runValidationAndErrorTestSuite() {
             });
             assert(badJoinQueueIdRes.status === 400, "Joining queue with non-numeric queue_id returns HTTP 400");
 
+            for (const [path, body, field] of [
+                ["/tickets", { queue_id: queueId, customer_name: "a".repeat(101) }, "customer_name"],
+                ["/queues", { name: "a".repeat(101), prefix: "TEST" }, "name"],
+                ["/auth/users", { name: "a".repeat(101), email: testEmail, password: "password123" }, "name"],
+                ["/auth/register", { name: "Example", email: "a".repeat(60) + "@" + "b".repeat(60) + "." + "c".repeat(32) + ".com", password: "password123" }, "email"],
+            ]) {
+                const response = await fetch(baseUrl + path, {
+                    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+                    body: JSON.stringify(body),
+                });
+                const result = await response.json();
+                assert(response.status === 400 && result.errors?.some(error => error.field === field),
+                    `${path} rejects an oversized ${field} before database insertion`);
+            }
+
             // Issue valid ticket
             const createTicketRes = await fetch(`${baseUrl}/tickets`, {
                 method: "POST",

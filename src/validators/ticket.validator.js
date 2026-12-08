@@ -15,7 +15,9 @@ const validateCreateTicket = validate([
         .withMessage("'customer_name' must be a string.")
         .trim()
         .notEmpty()
-        .withMessage("'customer_name' cannot be empty."),
+        .withMessage("'customer_name' cannot be empty.")
+        .isLength({ max: 100 })
+        .withMessage("customer_name must not exceed 100 characters."),
 ]);
 
 // Validation rules for calling the next ticket in a queue
