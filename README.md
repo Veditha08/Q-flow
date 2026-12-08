@@ -8,37 +8,20 @@ The system consists of:
 
 ---
 
-## 🏛️ System Architecture & Workflow
+## Demo
 
-```
-                        ┌────────────────────────────────────────┐
-                        │          Frontend (React SPA)          │
-                        │  - Customer Portal (Landing & Status)  │
-                        │  - Staff Operator Dashboard            │
-                        └───────────────────┬────────────────────┘
-                                            │ HTTP / REST (CORS)
-                                            ▼
-                        ┌────────────────────────────────────────┐
-                        │         Backend API (Express 5)        │
-                        │  - Auth & RBAC (JWT Bearer)            │
-                        │  - Input Validation & Error Handling   │
-                        │  - Row Locking (SELECT ... FOR UPDATE) │
-                        │  - Cryptographic Cancellation Tokens   │
-                        └───────────────────┬────────────────────┘
-                                            │ pg Connection Pool
-                                            ▼
-                        ┌────────────────────────────────────────┐
-                        │         PostgreSQL Database            │
-                        │  - queues (service definitions)        │
-                        │  - tickets (unique queue sequence)     │
-                        │  - users (ADMIN, STAFF)                │
-                        └────────────────────────────────────────┘
-```
+| Customer queue selection | Staff counter view |
+| --- | --- |
+| ![Customer view with three available campus queues](docs/screenshots/customer.png) | ![Staff dashboard serving ticket SS-2](docs/screenshots/staff.png) |
+
+## Architecture
+
+The React customer and staff views call an Express REST API backed by PostgreSQL. Customers join queues and follow their tickets through status polling. Staff sign in to operate a counter. Administrators create queues and provision accounts through the API.
 
 ### Roles & Access Levels
 1. **Public / Customer**: Unauthenticated visitors can discover active queues, issue tickets, check live position/people ahead, and cancel their own tickets using a cryptographically random cancellation token.
 2. **STAFF**: Authenticated operators who call next waiting tickets, start serving, complete tickets, or mark absent customers as no-shows.
-3. **ADMIN**: Administrative personnel with full queue management rights and staff user provisioning.
+3. **ADMIN**: Administrators can operate queues, create queues, and provision staff or admin users via the API.
 
 ---
 
@@ -110,89 +93,88 @@ The system consists of:
 
 ---
 
-## 🛠️ Setup & Local Development
+## Run locally
 
-### Prerequisites
-- Node.js (v18+)
-- PostgreSQL (v14+) running locally or accessible via network
+Install Node.js 24 LTS and PostgreSQL 14 or later. Start PostgreSQL before running database setup.
 
-### 1. Environment Configuration
+### 1. Install dependencies and configure the environment
 
-#### Backend Configuration
-Copy `.env.example` to `.env` in the root directory:
-```bash
-cp .env.example .env
-```
-Configure your database connection and initial admin credentials in `.env`:
-```env
-PORT=3000
-NODE_ENV=development
+From PowerShell:
 
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=qflow_db
-DB_USER=postgres
-DB_PASSWORD=your_postgres_password_here
-
-JWT_SECRET=replace_with_a_long_random_jwt_secret
-JWT_EXPIRES_IN=1d
-CLIENT_URL=http://localhost:5173
-
-DEFAULT_ADMIN_EMAIL=admin@example.com
-DEFAULT_ADMIN_PASSWORD=your_secure_admin_password_here
+```powershell
+git clone https://github.com/Veditha08/Q-flow.git
+Set-Location Q-flow
+npm ci
+npm --prefix client ci
+Copy-Item .env.example .env
+Copy-Item client/.env.example client/.env.local
 ```
 
-#### Frontend Configuration
-Copy `client/.env.example` to `client/.env.local`:
-```bash
-cp client/.env.example client/.env.local
-```
-```env
-VITE_API_BASE_URL=http://localhost:3000/api/v1
+On macOS or Linux, use `cd` and `cp` for the corresponding commands. Set your PostgreSQL connection details and choose an initial admin email and password in `.env`. Replace the JWT placeholder with a randomly generated secret. Run this locally and paste its output into `.env`:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-### 2. Database Initialization & Admin Seeding
+The default frontend API URL is `http://localhost:3000/api/v1`. Keep secrets in the backend environment. Vite embeds `VITE_*` values into the browser bundle.
 
-When setting up a new database:
-```bash
+### 2. Create an empty database and initialize it
+
+Run this with PostgreSQL's command-line tools, or create `qflow_db` in pgAdmin:
+
+```powershell
+createdb -h localhost -p 5432 -U postgres qflow_db
 npm run db:init
 ```
-**Admin Seeding Security Rules**:
-- If an admin user already exists in the database, seeding is safely skipped and existing admin credentials are never modified or overwritten.
-- If no admin user exists, `db:init` requires both `DEFAULT_ADMIN_EMAIL` and `DEFAULT_ADMIN_PASSWORD` in your environment. If either is omitted, it aborts without inserting any records.
-- Passwords and password hashes are never logged to stdout or files.
 
-### 3. Database Migrations
-Migrations are stored in `database/migrations/`:
-- `001_add_unique_ticket_sequence.sql`: Adds unique constraint on `(queue_id, sequence_number)`.
-- `002_add_cancellation_token_hash.sql`: Adds nullable column `cancellation_token_hash VARCHAR(64)` to `tickets`.
+Use the host, port, user, and database name from your configuration. If `DATABASE_URL` is set, the application uses it in place of the individual database settings. Initialization creates the current schema and seeds an admin using `DEFAULT_ADMIN_EMAIL` and `DEFAULT_ADMIN_PASSWORD`. An existing admin is preserved on reruns.
 
-Apply migrations using `psql`:
-```bash
-psql -U <db_user> -d <db_name> -f database/migrations/002_add_cancellation_token_hash.sql
+### 3. Start the API and web app
+
+Run these in separate terminals from the repository root:
+
+```powershell
+npm start
 ```
 
-### 4. Running the Application
+```powershell
+npm --prefix client run dev -- --port 5173 --strictPort
+```
 
-- **Backend (Port 3000)**:
-  ```bash
-  npm run dev      # Development with node --watch
-  npm start        # Production start
-  ```
-- **Frontend (Port 5173)**:
-  ```bash
-  npm --prefix client run dev
-  ```
-- **Frontend Production Build**:
-  ```bash
-  npm --prefix client run build
-  ```
+Open [the web app](http://localhost:5173). The frontend origin must match `CLIENT_URL` in the backend environment. For a production bundle, run `npm --prefix client run build`. Configure your frontend host to serve `index.html` for client-side routes such as `/ticket/:id`.
 
----
+### 4. Create your first queue and try both workflows
+
+A new database starts with zero queues. Use the seeded admin to create one through the API:
+
+```powershell
+$api = 'http://localhost:3000/api/v1'
+$credential = Get-Credential -Message 'Enter the Q-flow admin email and password'
+$login = Invoke-RestMethod -Uri "$api/auth/login" -Method Post -ContentType 'application/json' -Body (@{
+    email = $credential.UserName
+    password = $credential.GetNetworkCredential().Password
+} | ConvertTo-Json)
+Invoke-RestMethod -Uri "$api/queues" -Method Post -ContentType 'application/json' -Headers @{
+    Authorization = "Bearer $($login.token)"
+} -Body (@{ name = 'Student Services'; prefix = 'SS'; description = 'Campus service counter' } | ConvertTo-Json)
+```
+
+Join the queue from the customer page and leave its ticket status open. In another tab, sign in at [Staff sign in](http://localhost:5173/login), select the queue, and call, serve, and complete the ticket. The customer page picks up those changes on its next poll. Join again and cancel while the second ticket is still waiting to try the customer cancellation flow.
+
+### Upgrade an existing database
+
+Fresh databases already contain the unique ticket sequence constraint and cancellation hash column. On an older installation, apply any missing migrations in order to the database used by the API. Substitute your database connection settings in the commands below:
+
+```powershell
+psql -h localhost -p 5432 -U postgres -d qflow_db -v ON_ERROR_STOP=1 -f database/migrations/001_add_unique_ticket_sequence.sql
+psql -h localhost -p 5432 -U postgres -d qflow_db -v ON_ERROR_STOP=1 -f database/migrations/002_add_cancellation_token_hash.sql
+```
+
+Migration 001 builds an index concurrently, so run it in autocommit mode. Restart the API after upgrading. Tickets issued before the cancellation-token migration retain their status and have no cancellation capability.
 
 ## 🧪 Automated Testing
 
-Automated test suites run natively with zero external test framework dependencies:
+Run the suites against a separate initialized PostgreSQL database with test admin credentials and the default local `CLIENT_URL`. The suites write test users, queues, and tickets, so use a disposable test database.
 
 - **Run all automated test suites**:
   ```bash
@@ -218,8 +200,8 @@ Automated test suites run natively with zero external test framework dependencie
 
 ---
 
-## ⚠️ Current Limitations & Architecture Notes
+## Deployment boundaries
 
-1. **Customer Ownership**: Customers interact statelessly without accounts. Ticket cancellation authority relies on browser-side possession of the cryptographic cancellation token issued at creation. If a customer clears their browser data or switches devices, they can still track their ticket status publicly but cannot cancel it without the token.
-2. **Pending Migration Application**: The additive migration `database/migrations/002_add_cancellation_token_hash.sql` must be applied to the active database before SHA-256 cancellation token storage is active in production. The application automatically detects column presence to maintain full backward compatibility.
-3. **Single Tenant / Local Deployment**: Currently configured for single-organization operation; multi-branch tenancy and external notification providers (SMS/Email) are not yet integrated.
+Q-flow is a single-organization portfolio project verified locally. Queue creation and user provisioning use the API. The staff dashboard holds the active ticket in page state, so refreshing the staff page clears its current selection. A public deployment needs administrator-controlled staff provisioning because the current public registration endpoint grants the STAFF role. It also needs request rate limits and a review of the customer information returned by the public ticket status endpoint.
+
+The cancellation token authorizes cancellation of one waiting ticket. Clearing browser storage or switching devices removes that browser's access to the token. Same-origin JavaScript can read browser storage, so cross-site scripting could expose stored tokens.
