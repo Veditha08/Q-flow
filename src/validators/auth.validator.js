@@ -1,7 +1,7 @@
 const { body } = require("express-validator");
 const { validate } = require("../middlewares/validate.middleware");
 
-// Validation rules for public user registration
+// Validation rules for staff provisioning
 const validateRegister = validate([
     body("name")
         .exists({ checkFalsy: true })

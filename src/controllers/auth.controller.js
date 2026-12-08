@@ -19,7 +19,7 @@ function generateToken(user) {
     return jwt.sign(payload, process.env.JWT_SECRET, { expiresIn });
 }
 
-// POST /api/v1/auth/register - Public registration (always registers with role: STAFF)
+// POST /api/v1/auth/register - Administrator provisions a STAFF account
 async function register(req, res, next) {
     try {
         const { name, email, password } = req.body;
@@ -36,7 +36,7 @@ async function register(req, res, next) {
             });
         }
 
-        // 2. Hash password and insert user (Staff role strictly enforced for public registration)
+        // 2. Hash password and insert user (This endpoint always provisions staff)
         const hashedPassword = await bcrypt.hash(password, 10);
         const role = "STAFF";
 

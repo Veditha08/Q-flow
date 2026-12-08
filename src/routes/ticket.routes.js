@@ -1,4 +1,5 @@
 const express = require("express");
+const { ticketLimit } = require("../middlewares/rate-limit.middleware");
 const router = express.Router();
 const ticketController = require("../controllers/ticket.controller");
 const { authenticate, authorize } = require("../middlewares/auth.middleware");
@@ -9,7 +10,8 @@ const {
 } = require("../validators/ticket.validator");
 
 // Public Customer Ticket Routes
-router.post("/", validateCreateTicket, ticketController.createTicket);
+router.post("/", ticketLimit, validateCreateTicket, ticketController.createTicket);
+router.get("/active", authenticate, authorize("STAFF", "ADMIN"), ticketController.getActiveTicket);
 router.get("/:id", validateTicketIdParam, ticketController.getTicketById);
 
 // Public Customer Ticket Cancellation:

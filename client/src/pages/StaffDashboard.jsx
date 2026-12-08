@@ -42,6 +42,28 @@ export default function StaffDashboard() {
     return () => clearInterval(interval);
   }, [fetchQueues]);
 
+  const [restoring, setRestoring] = useState(true);
+  const [restoreError, setRestoreError] = useState("");
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    async function restore() {
+      try {
+        const { data } = await ticketsApi.active(token);
+        if (!cancelled && data) {
+          setSelectedQueueId(String(data.queue_id));
+          setCurrentTicket(data);
+        }
+      } catch (err) {
+        if (!cancelled) setRestoreError(err.message);
+      } finally {
+        if (!cancelled) setRestoring(false);
+      }
+    }
+    restore();
+    return () => { cancelled = true; };
+  }, [token, restoreAttempt]);
+
   // ── Ticket actions ─────────────────────────────────────────────────────────
   async function handleCallNext() {
     if (actionLoading || !selectedQueueId) return;
@@ -118,6 +140,16 @@ export default function StaffDashboard() {
         </div>
       </div>
 
+      {restoreError && (
+        <div className="alert alert-error" role="alert">
+          {restoreError}{" "}
+          <button className="btn btn-secondary" onClick={() => {
+            setRestoreError("");
+            setRestoring(true);
+            setRestoreAttempt(value => value + 1);
+          }}>Retry ticket recovery</button>
+        </div>
+      )}
       <div className={styles.layout}>
         {/* ── Queue selector panel ── */}
         <section className={`card ${styles.sidePanel}`}>
@@ -154,6 +186,7 @@ export default function StaffDashboard() {
             <div className={styles.queueList}>
               {queues.map((q) => (
                 <button
+                  disabled={restoring || !!restoreError || actionLoading || !!currentTicket}
                   key={q.id}
                   id={`select-queue-${q.id}-btn`}
                   className={`${styles.queueItem} ${String(q.id) === selectedQueueId ? styles.queueItemActive : ""}`}
@@ -251,14 +284,7 @@ export default function StaffDashboard() {
                           {actionLoading ? "Updating…" : "Complete"}
                         </button>
                       )}
-                      <button
-                        id="call-next-after-btn"
-                        className="btn btn-secondary"
-                        onClick={handleCallNext}
-                        disabled={actionLoading}
-                      >
-                        {actionLoading ? "Calling…" : "Call next"}
-                      </button>
+
                     </div>
                   </div>
                 )}

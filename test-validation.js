@@ -37,10 +37,25 @@ async function runValidationAndErrorTestSuite() {
             // Test 2: Valid Registration & Login
             // ---------------------------------------------------------
             console.log("\n--- 2. Valid Registration & Authentication ---");
+            // Login as Admin using environment credentials
+            const adminEmail = process.env.DEFAULT_ADMIN_EMAIL || "admin@qflow.com";
+            const adminPassword = process.env.DEFAULT_ADMIN_PASSWORD || "admin123";
+            const adminLoginRes = await fetch(`${baseUrl}/auth/login`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    email: adminEmail,
+                    password: adminPassword,
+                }),
+            });
+            const adminLoginData = await adminLoginRes.json();
+            const adminToken = adminLoginData.token;
+            assert(adminLoginRes.status === 200 && adminToken, "Admin login successful with environment credentials");
+
             const testEmail = `valid_user_${Date.now()}@qflow.com`;
             const regRes = await fetch(`${baseUrl}/auth/register`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
                 body: JSON.stringify({
                     name: "Valid Staff",
                     email: testEmail,
@@ -63,21 +78,6 @@ async function runValidationAndErrorTestSuite() {
             const loginData = await loginRes.json();
             assert(loginRes.status === 200 && loginData.token, "Valid login returns 200 with JWT token");
 
-            // Login as Admin using environment credentials
-            const adminEmail = process.env.DEFAULT_ADMIN_EMAIL || "admin@qflow.com";
-            const adminPassword = process.env.DEFAULT_ADMIN_PASSWORD || "admin123";
-            const adminLoginRes = await fetch(`${baseUrl}/auth/login`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    email: adminEmail,
-                    password: adminPassword,
-                }),
-            });
-            const adminLoginData = await adminLoginRes.json();
-            const adminToken = adminLoginData.token;
-            assert(adminLoginRes.status === 200 && adminToken, "Admin login successful with environment credentials");
-
             // ---------------------------------------------------------
             // Test 3: Invalid Registration & Login Inputs (HTTP 400)
             // ---------------------------------------------------------
@@ -86,7 +86,7 @@ async function runValidationAndErrorTestSuite() {
             // Missing name
             const noNameRes = await fetch(`${baseUrl}/auth/register`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
                 body: JSON.stringify({ email: "noname@qflow.com", password: "password123" }),
             });
             assert(noNameRes.status === 400, "Registration without name returns HTTP 400");
@@ -94,7 +94,7 @@ async function runValidationAndErrorTestSuite() {
             // Invalid email format
             const badEmailRes = await fetch(`${baseUrl}/auth/register`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
                 body: JSON.stringify({ name: "Bad Email", email: "not-an-email", password: "password123" }),
             });
             assert(badEmailRes.status === 400, "Registration with invalid email returns HTTP 400");
@@ -102,7 +102,7 @@ async function runValidationAndErrorTestSuite() {
             // Password too short (< 6 chars)
             const shortPassRes = await fetch(`${baseUrl}/auth/register`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
                 body: JSON.stringify({ name: "Short Pass", email: "short@qflow.com", password: "123" }),
             });
             assert(shortPassRes.status === 400, "Registration with short password (< 6 chars) returns HTTP 400");
@@ -128,19 +128,12 @@ async function runValidationAndErrorTestSuite() {
             // Test 4: Public Registration Cannot Create an ADMIN
             // ---------------------------------------------------------
             console.log("\n--- 4. Role Escalation Prevention ---");
-            const escalateEmail = `escalate_${Date.now()}@qflow.com`;
-            const escalateRes = await fetch(`${baseUrl}/auth/register`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    name: "Hacker Attempt",
-                    email: escalateEmail,
-                    password: "password123",
-                    role: "ADMIN", // Should be ignored or assigned STAFF
-                }),
-            });
-            const escalateData = await escalateRes.json();
-            assert(escalateRes.status === 201 && escalateData.data.role === "STAFF", "Public registration strictly enforces STAFF role even if ADMIN role requested");
+            for (const path of ["/auth/register", "/auth/users"]) {
+                for (const [headers, expected] of [[{}, 401], [{ Authorization: `Bearer ${staffToken}` }, 403]]) {
+                    const response = await fetch(baseUrl + path, { method: "POST", headers });
+                    assert(response.status === expected, `${path} restricts account creation (HTTP ${expected})`);
+                }
+            }
 
             // Admin creating an admin user via admin endpoint
             const createAdminRes = await fetch(`${baseUrl}/auth/users`, {
@@ -290,6 +283,8 @@ async function runValidationAndErrorTestSuite() {
             const getTicketRes = await fetch(`${baseUrl}/tickets/${ticketId}`);
             const getTicketData = await getTicketRes.json();
             assert(getTicketRes.status === 200 && getTicketData.data.people_ahead === 0, `GET /tickets/${ticketId} returns people_ahead = 0`);
+
+            assert(!("customer_name" in getTicketData.data), "Public tracking omits the customer name");
 
             // Call next ticket: validation on invalid queue_id
             const badCallNextRes = await fetch(`${baseUrl}/tickets/next`, {
@@ -481,6 +476,15 @@ async function runValidationAndErrorTestSuite() {
                 noBrowserRes.status === 200,
                 "Request with no Origin header (non-browser client) receives normal 200 response"
             );
+
+            for (const [path, limit] of [["/auth/login", 20], ["/tickets", 60]]) {
+                let response;
+                for (let i = 0; i <= limit; i++) {
+                    response = await fetch(baseUrl + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+                    if (response.status === 429) break;
+                }
+                assert(response.status === 429 && Number(response.headers.get("Retry-After")) > 0, `${path} returns a retry interval when limited`);
+            }
 
             console.log("\n========================================================");
             console.log(`   TEST RESULTS: ${passedTests} Passed, ${failedTests} Failed`);

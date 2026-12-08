@@ -143,7 +143,6 @@ async function getTicketById(req, res, next) {
             SELECT 
                 t.id,
                 t.queue_id,
-                t.customer_name,
                 t.ticket_number,
                 t.sequence_number,
                 t.status,
@@ -187,6 +186,19 @@ async function getTicketById(req, res, next) {
     }
 }
 
+async function getActiveTicket(req, res, next) {
+    try {
+        const result = await db.query(
+            `SELECT id, queue_id, customer_name, ticket_number, status FROM tickets
+             WHERE operator_id = $1 AND status IN ('CALLED', 'SERVING')`,
+            [req.user.id]
+        );
+        return res.json({ success: true, data: result.rows[0] || null });
+    } catch (error) {
+        next(error);
+    }
+}
+
 // POST /api/v1/tickets/next - Select and call the next WAITING ticket for a queue (Staff/Admin)
 async function callNextTicket(req, res, next) {
     const { queue_id } = req.body;
@@ -225,6 +237,17 @@ async function callNextTicket(req, res, next) {
             });
         }
 
+        // Serialize simultaneous claims by the same signed-in operator.
+        await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [req.user.id]);
+        const active = await client.query(
+            "SELECT id FROM tickets WHERE operator_id = $1 AND status IN ('CALLED', 'SERVING')",
+            [req.user.id]
+        );
+        if (active.rowCount) {
+            await client.query("ROLLBACK");
+            return res.status(409).json({ success: false, error: "Finish your active ticket first." });
+        }
+
         // 2. Concurrency-safe: Lock and select earliest WAITING ticket for this queue
         const selectQuery = `
             SELECT * FROM tickets 
@@ -248,11 +271,11 @@ async function callNextTicket(req, res, next) {
         // 3. Update ticket status to CALLED on the same connection
         const updateQuery = `
             UPDATE tickets 
-            SET status = 'CALLED', updated_at = CURRENT_TIMESTAMP 
+            SET status = 'CALLED', operator_id = $2, updated_at = CURRENT_TIMESTAMP
             WHERE id = $1 
             RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;
         `;
-        const updateResult = await client.query(updateQuery, [nextTicket.id]);
+        const updateResult = await client.query(updateQuery, [nextTicket.id, req.user.id]);
 
         // 4. Commit the transaction
         await client.query("COMMIT");
@@ -316,10 +339,14 @@ async function startServingTicket(req, res, next) {
         const updateResult = await db.query(
             `UPDATE tickets 
              SET status = 'SERVING', updated_at = CURRENT_TIMESTAMP 
-             WHERE id = $1 
+             WHERE id = $1 AND (operator_id = $2 OR operator_id IS NULL) AND status = 'CALLED'
              RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;`,
-            [ticketId]
+            [ticketId, req.user.id]
         );
+
+        if (!updateResult.rowCount) {
+            return res.status(409).json({ success: false, error: "Ticket changed or belongs to another operator." });
+        }
 
         return res.status(200).json({
             success: true,
@@ -369,10 +396,14 @@ async function completeTicket(req, res, next) {
         const updateResult = await db.query(
             `UPDATE tickets 
              SET status = 'COMPLETED', updated_at = CURRENT_TIMESTAMP 
-             WHERE id = $1 
+             WHERE id = $1 AND (operator_id = $2 OR operator_id IS NULL) AND status = 'SERVING'
              RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;`,
-            [ticketId]
+            [ticketId, req.user.id]
         );
+
+        if (!updateResult.rowCount) {
+            return res.status(409).json({ success: false, error: "Ticket changed or belongs to another operator." });
+        }
 
         return res.status(200).json({
             success: true,
@@ -422,10 +453,14 @@ async function markNoShowTicket(req, res, next) {
         const updateResult = await db.query(
             `UPDATE tickets 
              SET status = 'NO_SHOW', updated_at = CURRENT_TIMESTAMP 
-             WHERE id = $1 
+             WHERE id = $1 AND (operator_id = $2 OR operator_id IS NULL) AND status = 'CALLED'
              RETURNING id, queue_id, customer_name, ticket_number, sequence_number, status, created_at, updated_at;`,
-            [ticketId]
+            [ticketId, req.user.id]
         );
+
+        if (!updateResult.rowCount) {
+            return res.status(409).json({ success: false, error: "Ticket changed or belongs to another operator." });
+        }
 
         return res.status(200).json({
             success: true,
@@ -546,6 +581,7 @@ async function cancelTicket(req, res, next) {
 module.exports = {
     createTicket,
     getTicketById,
+    getActiveTicket,
     callNextTicket,
     startServingTicket,
     completeTicket,

@@ -1,4 +1,5 @@
 const express = require("express");
+const { loginLimit } = require("../middlewares/rate-limit.middleware");
 const router = express.Router();
 const authController = require("../controllers/auth.controller");
 const { authenticate, authorize } = require("../middlewares/auth.middleware");
@@ -8,9 +9,9 @@ const {
     validateCreateUser,
 } = require("../validators/auth.validator");
 
-// Public Auth Routes
-router.post("/register", validateRegister, authController.register);
-router.post("/login", validateLogin, authController.login);
+// Staff provisioning and public login
+router.post("/register", authenticate, authorize("ADMIN"), validateRegister, authController.register);
+router.post("/login", loginLimit, validateLogin, authController.login);
 
 // Authenticated User Routes
 router.get("/me", authenticate, authController.getMe);

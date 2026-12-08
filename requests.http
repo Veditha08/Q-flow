@@ -8,9 +8,23 @@ GET http://localhost:3000/health
 ### 1. AUTHENTICATION & REGISTRATION
 ### ====================================================
 
-### 2. Public Registration (Creates STAFF by default)
+### 4. Login as Default Seeded Admin User
+# @name loginAdmin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+    "email": "admin@qflow.com",
+    "password": "admin123"
+}
+
+### Store Admin Token
+@adminToken = {{loginAdmin.response.body.token}}
+
+### 2. Administrator provisions staff
 # @name registerStaff
 POST {{baseUrl}}/auth/register
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {
@@ -31,19 +45,6 @@ Content-Type: application/json
 
 ### Store Staff Token (Paste token here or use REST client response variable)
 @staffToken = {{loginStaff.response.body.token}}
-
-### 4. Login as Default Seeded Admin User
-# @name loginAdmin
-POST {{baseUrl}}/auth/login
-Content-Type: application/json
-
-{
-    "email": "admin@qflow.com",
-    "password": "admin123"
-}
-
-### Store Admin Token
-@adminToken = {{loginAdmin.response.body.token}}
 
 ### 5. Get Current User Profile (Staff Profile)
 GET {{baseUrl}}/auth/me
@@ -203,6 +204,7 @@ Authorization: Bearer {{staffToken}}
 
 ### 24. Validation Error: Register missing name (Returns 400 Bad Request)
 POST {{baseUrl}}/auth/register
+Authorization: Bearer {{adminToken}}
 Content-Type: application/json
 
 {

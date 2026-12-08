@@ -68,7 +68,7 @@ export default function TicketStatusPage() {
     fetchingRef.current = true;
     try {
       const res = await ticketsApi.getById(id);
-      // res.data: { id, queue_id, queue_name, queue_prefix, customer_name,
+      // res.data: { id, queue_id, queue_name, queue_prefix,
       //             ticket_number, sequence_number, status, created_at,
       //             updated_at, people_ahead }
       setTicket(res.data);
@@ -212,7 +212,6 @@ export default function TicketStatusPage() {
               <div className={styles.ticketNumberBox}>
                 <span className={styles.ticketNumberLabel}>Your ticket</span>
                 <span className={styles.ticketNumber}>{ticket.ticket_number}</span>
-                <span className={styles.ticketCustomer}>{ticket.customer_name}</span>
               </div>
 
               {/* People ahead — only shown when WAITING */}

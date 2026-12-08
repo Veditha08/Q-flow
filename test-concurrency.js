@@ -25,13 +25,17 @@ async function runConcurrencyAndWorkflowTests() {
             }).then(r => r.json());
             const adminToken = adminLogin.token;
 
-            const randomStaffEmail = `staff_concurrency_${Date.now()}@qflow.com`;
-            const staffReg = await fetch(`${baseUrl}/auth/register`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: 'Staff Tester', email: randomStaffEmail, password: 'password123' })
-            }).then(r => r.json());
-            const staffToken = staffReg.token;
+            const operators = [];
+            for (let i = 0; i < 3; i++) {
+                const response = await fetch(`${baseUrl}/auth/register`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` },
+                    body: JSON.stringify({ name: "Staff Tester", email: `staff_${Date.now()}_${i}@qflow.com`, password: "password123" }),
+                });
+                if (response.status !== 201) throw new Error("Failed to provision test operator");
+                operators.push((await response.json()).token);
+            }
+            const staffToken = operators[0];
             console.log('✓ Admin & Staff Logins Authenticated');
 
             // ================================================================
@@ -287,7 +291,7 @@ async function runConcurrencyAndWorkflowTests() {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${staffToken}`
+                        'Authorization': `Bearer ${operators[agentNum - 1]}`
                     },
                     body: JSON.stringify({ queue_id: queueId })
                 }).then(async res => {
@@ -318,49 +322,17 @@ async function runConcurrencyAndWorkflowTests() {
             }
             console.log(`✓ Concurrency Protection Verified: All 3 concurrent calls claimed DISTINCT tickets: [${receivedTicketNumbers.join(', ')}]`);
 
-            // 7. Verify remaining tickets in queue
-            console.log('\n--- Calling remaining 2 tickets sequentially ---');
-            const next4Res = await fetch(`${baseUrl}/tickets/next`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${staffToken}`
-                },
-                body: JSON.stringify({ queue_id: queueId })
-            });
-            if (next4Res.status !== 200) {
-                throw new Error(`Expected HTTP 200 calling 4th ticket, got ${next4Res.status}`);
+            for (const result of results) {
+                const headers = { Authorization: `Bearer ${operators[result.agentNum - 1]}`, "Content-Type": "application/json" };
+                const active = await fetch(baseUrl + "/tickets/active", { headers }).then(r => r.json());
+                if (active.data?.id !== result.data.id) throw new Error("Wrong recovered ticket");
+                const repeat = await fetch(baseUrl + "/tickets/next", { method: "POST", headers, body: JSON.stringify({queue_id: queueId}) });
+                if (repeat.status !== 409) throw new Error("Operator claimed two active tickets");
             }
-            const next4 = await next4Res.json();
-            console.log(`  Called 4th Ticket: ${next4.data.ticket_number} (Status: ${next4.data.status})`);
-
-            const next5Res = await fetch(`${baseUrl}/tickets/next`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${staffToken}`
-                },
-                body: JSON.stringify({ queue_id: queueId })
+            const foreign = await fetch(`${baseUrl}/tickets/${results[1].data.id}/start-serving`, {
+                method: "PATCH", headers: { Authorization: `Bearer ${staffToken}` }
             });
-            if (next5Res.status !== 200) {
-                throw new Error(`Expected HTTP 200 calling 5th ticket, got ${next5Res.status}`);
-            }
-            const next5 = await next5Res.json();
-            console.log(`  Called 5th Ticket: ${next5.data.ticket_number} (Status: ${next5.data.status})`);
-
-            // Queue now empty
-            const nextEmptyAgain = await fetch(`${baseUrl}/tickets/next`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${staffToken}`
-                },
-                body: JSON.stringify({ queue_id: queueId })
-            });
-            if (nextEmptyAgain.status !== 404) {
-                throw new Error(`Expected HTTP 404 for exhausted queue, got ${nextEmptyAgain.status}`);
-            }
-            console.log(`✓ Queue exhausted: Next call properly returns 404 (status=${nextEmptyAgain.status})`);
+            if (foreign.status !== 409) throw new Error("Operator changed another counter's ticket");
 
             // 8. Test lifecycle for one of the called tickets: CALLED -> SERVING -> COMPLETED
             const firstClaimedId = Array.from(receivedTicketIds)[0];
@@ -383,6 +355,26 @@ async function runConcurrencyAndWorkflowTests() {
             }
             const compRes = await compRawRes.json();
             console.log(`✓ Completed Ticket ${firstClaimedId}: ${compRes.data.status}`);
+
+            // A freed operator can claim again. Two requests for that operator
+            // must serialize even when two waiting tickets are available.
+            const claim = () => fetch(baseUrl + "/tickets/next", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${staffToken}` },
+                body: JSON.stringify({ queue_id: queueId }),
+            });
+            const simultaneous = await Promise.all([claim(), claim()]);
+            if (simultaneous.map(r => r.status).sort().join(",") !== "200,409") {
+                throw new Error("Expected exactly one claim for simultaneous requests by one operator");
+            }
+            const fourth = await simultaneous.find(r => r.ok).json();
+            const noShow = id => fetch(`${baseUrl}/tickets/${id}/no-show`, {
+                method: "PATCH", headers: { Authorization: `Bearer ${staffToken}` },
+            });
+            if (!(await noShow(fourth.data.id)).ok) throw new Error("Could not release fourth ticket");
+            const fifth = await claim();
+            if (!fifth.ok || !(await noShow((await fifth.json()).data.id)).ok) throw new Error("Could not process final ticket");
+            if ((await claim()).status !== 404) throw new Error("Expected exhausted queue");
 
             console.log('\n✓ Section B PASSED: callNextTicket concurrency is safe.\n');
 

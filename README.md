@@ -76,7 +76,7 @@ The React customer and staff views call an Express REST API backed by PostgreSQL
 
 | Endpoint | Method | Access Level | Allowed Roles | Description |
 |---|---|---|---|---|
-| `/api/v1/auth/register` | `POST` | Public | Anyone | Self-register as `STAFF` |
+| `/api/v1/auth/register` | `POST` | Restricted | `ADMIN` only | Provision a staff account |
 | `/api/v1/auth/login` | `POST` | Public | Anyone | Login with email and password |
 | `/api/v1/auth/me` | `GET` | Authenticated | `ADMIN`, `STAFF` | Retrieve current user profile |
 | `/api/v1/auth/users` | `POST` | Restricted | `ADMIN` only | Provision Staff or Admin users |
@@ -86,6 +86,7 @@ The React customer and staff views call an Express REST API backed by PostgreSQL
 | `/api/v1/tickets` | `POST` | Public | Anyone | Join queue (returns cancellation token) |
 | `/api/v1/tickets/:id` | `GET` | Public | Anyone | Check ticket status & people ahead |
 | `/api/v1/tickets/:id/cancel` | `PATCH` | Public (Token-Gated) | Ticket Holder | Cancel waiting ticket using cancellation token |
+| `/api/v1/tickets/active` | `GET` | Restricted | `STAFF`, `ADMIN` | Recover the signed-in operator’s active ticket |
 | `/api/v1/tickets/next` | `POST` | Restricted | `STAFF`, `ADMIN` | Atomically call next waiting ticket |
 | `/api/v1/tickets/:id/start-serving` | `PATCH` | Restricted | `STAFF`, `ADMIN` | Transition ticket to `SERVING` |
 | `/api/v1/tickets/:id/complete` | `PATCH` | Restricted | `STAFF`, `ADMIN` | Transition ticket to `COMPLETED` |
@@ -168,6 +169,7 @@ Fresh databases already contain the unique ticket sequence constraint and cancel
 ```powershell
 psql -h localhost -p 5432 -U postgres -d qflow_db -v ON_ERROR_STOP=1 -f database/migrations/001_add_unique_ticket_sequence.sql
 psql -h localhost -p 5432 -U postgres -d qflow_db -v ON_ERROR_STOP=1 -f database/migrations/002_add_cancellation_token_hash.sql
+psql -h localhost -p 5432 -U postgres -d qflow_db -v ON_ERROR_STOP=1 -f database/migrations/003_assign_ticket_operator.sql
 ```
 
 Migration 001 builds an index concurrently, so run it in autocommit mode. Restart the API after upgrading. Tickets issued before the cancellation-token migration retain their status and have no cancellation capability.
@@ -194,7 +196,7 @@ Run the suites against a separate initialized PostgreSQL database with test admi
   ```
 
 ### Test Suite Highlights
-- `test-validation.js`: Tests input validators, malformed JSON handling, CORS headers, route parameter validation, and role escalation prevention (40 assertions).
+- `test-validation.js`: Tests input validators, malformed JSON handling, CORS headers, route parameter validation, and role escalation prevention.
 - `test-concurrency.js`: Fires simultaneous ticket issuance requests and concurrent `callNextTicket` operations to verify database row-level locking safeguards against duplicate sequences or double-called tickets.
 - `test-security.js`: Verifies admin seeding safety (missing credential aborts, existing admin preservation, no password leaks) and cancellation token security (token generation, SHA-256 storage, 403 authorization rejections, cross-ticket cancellation rejection, non-WAITING cancellation rejection, and token concealment on status lookups) (29 assertions).
 
@@ -202,6 +204,8 @@ Run the suites against a separate initialized PostgreSQL database with test admi
 
 ## Deployment boundaries
 
-Q-flow is a single-organization portfolio project verified locally. Queue creation and user provisioning use the API. The staff dashboard holds the active ticket in page state, so refreshing the staff page clears its current selection. A public deployment needs administrator-controlled staff provisioning because the current public registration endpoint grants the STAFF role. It also needs request rate limits and a review of the customer information returned by the public ticket status endpoint.
+Q-flow is a single-organization portfolio project verified locally. Queue creation and user provisioning use the API. Each staff account can hold one active ticket across queues. Refreshing the dashboard restores it from PostgreSQL. Existing active tickets issued before migration 003 have no recorded operator and can be finished through the staff API. Public status lookups omit customer names.
+
+The API limits login to 20 requests per 15 minutes and ticket creation to 60 requests per minute per client IP. Counters are held in memory on a single API instance. A multi-instance deployment needs a shared limiter store and a proxy configuration matching the hosting topology.
 
 The cancellation token authorizes cancellation of one waiting ticket. Clearing browser storage or switching devices removes that browser's access to the token. Same-origin JavaScript can read browser storage, so cross-site scripting could expose stored tokens.

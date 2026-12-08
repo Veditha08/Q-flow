@@ -53,7 +53,7 @@ async function request(path, opts = {}, token = null) {
 // ── Auth ─────────────────────────────────────────────────────────────────────
 export const authApi = {
   login:      (body)        => request("/auth/login",    { method: "POST", body: JSON.stringify(body) }),
-  register:   (body)        => request("/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  register:   (body, token) => request("/auth/register", { method: "POST", body: JSON.stringify(body) }, token),
   getMe:      (token)       => request("/auth/me",       {}, token),
   createUser: (body, token) => request("/auth/users",    { method: "POST", body: JSON.stringify(body) }, token),
 };
@@ -89,6 +89,7 @@ export const ticketsApi = {
       body: JSON.stringify(body),
     });
   },
+  active: (token) => request("/tickets/active", {}, token),
   callNext:     (body, token)        => request("/tickets/next",                { method: "POST",  body: JSON.stringify(body) }, token),
   startServing: (id, token)          => request(`/tickets/${id}/start-serving`, { method: "PATCH" }, token),
   complete:     (id, token)          => request(`/tickets/${id}/complete`,      { method: "PATCH" }, token),
