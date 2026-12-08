@@ -101,15 +101,13 @@ async function createTicket(req, res, next) {
         const ticketResult = await client.query(insertQuery, insertParams);
         const createdTicket = ticketResult.rows[0];
 
-        // 4. Commit — releases the queue lock.
-        await client.query("COMMIT");
-
-        // 5. Calculate position (read-only, can use shared pool helper).
-        const posResult = await db.query(
+        // Read the initial position while the queue lock and connection are still held.
+        const posResult = await client.query(
             "SELECT COUNT(*)::int AS position FROM tickets WHERE queue_id = $1 AND status = 'WAITING' AND id <= $2",
             [queueId, createdTicket.id]
         );
         const positionInQueue = posResult.rows[0].position;
+        await client.query("COMMIT");
 
         return res.status(201).json({
             success: true,

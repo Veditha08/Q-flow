@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { queuesApi, ticketsApi } from "../api/api.js";
 import QueueCard from "../components/QueueCard.jsx";
 import JoinQueueModal from "../components/JoinQueueModal.jsx";
@@ -15,6 +15,14 @@ const POLL_INTERVAL_MS = 15_000; // refresh queue waiting counts every 15 s
  */
 export default function CustomerPage() {
   const navigate = useNavigate();
+  const [lastTicketId] = useState(() => {
+    try {
+      const id = sessionStorage.getItem("qflow_last_ticket_id");
+      return /^[1-9]\d*$/.test(id) ? id : null;
+    } catch {
+      return null;
+    }
+  });
 
   const [queues,         setQueues]         = useState([]);
   const [loading,        setLoading]        = useState(true);
@@ -77,6 +85,11 @@ export default function CustomerPage() {
         }
       }
 
+      try {
+        sessionStorage.setItem("qflow_last_ticket_id", String(ticketId));
+      } catch {
+        // Navigation still works when browser storage is unavailable.
+      }
       setSelectedQueue(null);
       navigate(`/ticket/${ticketId}`);
     } finally {
@@ -104,6 +117,11 @@ export default function CustomerPage() {
             Choose a service, enter your name, and get your place in line.
           </p>
         </div>
+        {lastTicketId && (
+          <Link className="btn btn-secondary" to={`/ticket/${lastTicketId}`}>
+            View my last ticket
+          </Link>
+        )}
       </div>
 
       {/* API error banner with retry */}

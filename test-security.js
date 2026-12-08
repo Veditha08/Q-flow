@@ -156,10 +156,17 @@ async function runSecurityTestSuite() {
         {
             const fakeQueue = { id: 1, name: "Consultation Queue", prefix: "CON", is_active: true };
             let capturedInsertParams = null;
+            let failPositionLookup = false;
+            const statements = [];
 
             db.pool = {
                 connect: async () => ({
                     query: async (sql, params) => {
+                        statements.push(sql.trim());
+                        if (sql.includes("AS position")) {
+                            if (failPositionLookup) throw new Error("Position unavailable");
+                            return { rows: [{ position: 1 }] };
+                        }
                         if (sql.includes("BEGIN") || sql.includes("COMMIT")) return { rows: [] };
                         if (sql.includes("FOR UPDATE")) return { rows: [fakeQueue] };
                         if (sql.includes("MAX(sequence_number)")) return { rows: [{ next_seq: 1 }] };
@@ -184,7 +191,7 @@ async function runSecurityTestSuite() {
                     release: () => {},
                 }),
             };
-            db.query = async () => ({ rows: [{ position: 1 }] });
+            db.query = async () => { throw new Error("Issuance requested a second database connection"); };
 
             const req = { body: { queue_id: 1, customer_name: "Test Customer" } };
             const res = createMockRes();
@@ -213,6 +220,18 @@ async function runSecurityTestSuite() {
                 !capturedInsertParams.includes(createdRawToken),
                 "Database never receives or stores the raw cancellation token"
             );
+
+            assert(res.body.data.position_in_queue === 1 && statements.at(-1) === "COMMIT",
+                "Ticket and initial position are ready before the transaction commits");
+
+            failPositionLookup = true;
+            statements.length = 0;
+            let failure;
+            const failedResponse = createMockRes();
+            await ticketController.createTicket(req, failedResponse, err => { failure = err; });
+            assert(failure?.message === "Position unavailable" && failedResponse.body === null &&
+                statements.at(-1) === "ROLLBACK" && !statements.includes("COMMIT"),
+                "A failed position lookup rolls back issuance and sends no success response");
         }
 
         // Test 2.2: Cancellation without a token fails with HTTP 403

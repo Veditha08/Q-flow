@@ -34,7 +34,7 @@ The React customer and staff views call an Express REST API backed by PostgreSQL
    - Computes the SHA-256 hash of the token and stores **only the hash** in `tickets.cancellation_token_hash`.
    - Returns the raw `cancellation_token` in the creation response only.
 3. **Tracking (`GET /api/v1/tickets/:id`)**:
-   - Customer status page displays current ticket state and people ahead in line.
+   - The customer status page displays the ticket state and people ahead in line. The queue homepage links back to the last ticket issued in that browser tab, including after a refresh.
    - Status responses never expose cancellation tokens or token hashes.
 4. **Cancellation (`PATCH /api/v1/tickets/:id/cancel`)**:
    - The browser stores the issued cancellation token scoped to the ticket ID in `sessionStorage` and `localStorage`, preserving cancellation rights across page refreshes.
@@ -198,7 +198,7 @@ Run the suites against a separate initialized PostgreSQL database with test admi
 ### Test Suite Highlights
 - `test-validation.js`: Tests input validators, malformed JSON handling, CORS headers, route parameter validation, and role escalation prevention.
 - `test-concurrency.js`: Fires simultaneous ticket issuance requests and concurrent `callNextTicket` operations to verify database row-level locking safeguards against duplicate sequences or double-called tickets.
-- `test-security.js`: Verifies admin seeding safety (missing credential aborts, existing admin preservation, no password leaks) and cancellation token security (token generation, SHA-256 storage, 403 authorization rejections, cross-ticket cancellation rejection, non-WAITING cancellation rejection, and token concealment on status lookups) (29 assertions).
+- `test-security.js`: Verifies admin seeding safety (missing credential aborts, existing admin preservation, no password leaks) and cancellation token security (token generation, SHA-256 storage, 403 authorization rejections, cross-ticket cancellation rejection, non-WAITING cancellation rejection, and token concealment on status lookups).
 
 ---
 
