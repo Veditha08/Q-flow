@@ -119,8 +119,10 @@ export default function LoginPage() {
               <div className="divider" />
 
               <p className={styles.hint}>
-                <strong>Default admin:</strong> <code>admin@qflow.com</code>{" "}
-                / <code>admin123</code> (after running <code>npm run db:init</code>).
+                <strong>Development note:</strong> Initial admin credentials are
+                configured via <code>DEFAULT_ADMIN_EMAIL</code> and{" "}
+                <code>DEFAULT_ADMIN_PASSWORD</code> in the backend{" "}
+                <code>.env</code> file (seeded by <code>npm run db:init</code>).
               </p>
             </>
           )}

@@ -1,5 +1,8 @@
 ### Base Variables
 @baseUrl = http://localhost:3000/api/v1
+# Configure your seeded admin credentials from the backend .env before running admin requests
+@adminEmail = replace_with_admin_email
+@adminPassword = replace_with_admin_password
 
 ### 1. Health Check
 GET http://localhost:3000/health
@@ -8,14 +11,14 @@ GET http://localhost:3000/health
 ### 1. AUTHENTICATION & REGISTRATION
 ### ====================================================
 
-### 4. Login as Default Seeded Admin User
+### 4. Login as Seeded Admin User
 # @name loginAdmin
 POST {{baseUrl}}/auth/login
 Content-Type: application/json
 
 {
-    "email": "admin@qflow.com",
-    "password": "admin123"
+    "email": "{{adminEmail}}",
+    "password": "{{adminPassword}}"
 }
 
 ### Store Admin Token
